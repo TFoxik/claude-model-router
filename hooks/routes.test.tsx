@@ -436,6 +436,32 @@ test('footer shows cache, context and the 5h window', async ($, on) => {
   await ui.unmount()
 })
 
+test('the band measures context against the configured window, not the model maximum', async ($, on) => {
+  mock.store(on)
+  on('session.usage', () => ({
+    value: {
+      startedAt: 0,
+      rateLimits: [],
+      context: {
+        tokens: 400_000,
+        window: 1_000_000,
+        percent: 40,
+        breakdown: { categories: [], totalTokens: 400_000, maxTokens: 500_000, rawMaxTokens: 500_000, percentage: 80, gridRows: [], model: opus, isAutoCompactEnabled: false },
+      },
+    },
+  }) as never)
+  on('command.register', (_$, e) => ({ value: { command: e.name } }))
+  on('session.start', (_$, e) => ({ cwd: e.cwd }))
+  on('turn.step', async function* (_$, e) {
+    return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'end_turn', usage: usageOf(400_000) }
+  })
+  await $.session.start({ cwd: '/', surface: null, isInteractive: false })
+  await step($, 'h1')
+  const band = await bandOf($)
+  expect(await band.find({ type: 'Text', text: /context 80%/ })).toBeDefined()
+  await band.unmount()
+})
+
 test('the band colours cache, context and the 5h window by the configured levels, not the defaults', async ($, on) => {
   mock.store(on, { config: { ...DEFAULT_CONFIG, levels: { cache: { warn: 99, bad: 97 }, context: { warn: 5, bad: 9 }, limits: { warn: 30, bad: 35 } } } })
   on('session.usage', () => ({

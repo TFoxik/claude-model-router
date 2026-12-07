@@ -37,6 +37,9 @@ type Session = {
   compactAt?: number
   compactCheckedAt?: number
   messagesShare?: number
+  // The window the context is held to, which a setting can make smaller than the model's own; `modelWindow` is the model's, to notice a switch.
+  window?: number
+  modelWindow?: number
   tick?: Timer
 }
 

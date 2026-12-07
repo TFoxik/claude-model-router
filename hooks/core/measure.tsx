@@ -94,6 +94,17 @@ export async function awayFacts($: $, cfg: RouterConfig, tokens?: number): Promi
   return { tokens, model: await routedMainModel($, cfg, last.model), ttlMinutes: cfg.cacheTtlMinutes, warmMinutes }
 }
 
+/** The slow /context breakdown, read every 10 minutes or when the model's window changes. */
+async function refreshBreakdown($: $, now: number, modelWindow: number) {
+  if (session.compactCheckedAt !== undefined && now - session.compactCheckedAt <= 10 * 60_000 && session.modelWindow === modelWindow) return
+  const b = (await $.session.usage({ breakdown: 'summary' })).context.breakdown
+  session.compactAt = b?.isAutoCompactEnabled ? b.autoCompactThreshold : undefined
+  session.messagesShare = b && b.totalTokens > 0 ? messagesOf(b) / b.totalTokens : undefined
+  session.window = b && b.rawMaxTokens > 0 ? b.rawMaxTokens : undefined
+  session.modelWindow = modelWindow
+  session.compactCheckedAt = now
+}
+
 export async function refreshStatus($: $): Promise<HealthTick | undefined> {
   const last = await lastUsageOf($)
   if (last === null) return undefined
@@ -106,20 +117,16 @@ export async function refreshStatus($: $): Promise<HealthTick | undefined> {
   const cfg = await configOf($)
   const ttl = cfg.cacheTtlMinutes
   const warmMinutes = warmMinutesLeft(last.at, now, ttl)
-  if (session.compactCheckedAt === undefined || now - session.compactCheckedAt > 10 * 60_000) {
-    const { context: detailed } = await $.session.usage({ breakdown: 'summary' })
-    const b = detailed.breakdown
-    session.compactAt = b?.isAutoCompactEnabled ? b.autoCompactThreshold : undefined
-    session.messagesShare = b && b.totalTokens > 0 ? messagesOf(b) / b.totalTokens : undefined
-    session.compactCheckedAt = now
-  }
+  await refreshBreakdown($, now, context.window)
+  const window = session.window ?? context.window
+  const enginePercent = session.window === undefined && session.compactedTokens === undefined ? context.percent : undefined
   const model = await routedMainModel($, cfg, last.model)
-  const advice = adviseSession({ tokens, window: context.window, compactAt: session.compactAt, model, ttlMinutes: ttl, warmMinutes, messagesShare: session.messagesShare, boundary: session.boundary, ...signalFacts() })
+  const advice = adviseSession({ tokens, window, compactAt: session.compactAt, model, ttlMinutes: ttl, warmMinutes, messagesShare: session.messagesShare, boundary: session.boundary, ...signalFacts() })
   const next: Health = {
     cache: prompt > 0 ? Math.round((last.cacheRead / prompt) * 100) : 0,
     warmMinutes,
-    ctx: (session.compactedTokens === undefined && context.percent) || Math.round((tokens / context.window) * 100),
-    ctxLevel: contextLevel(tokens, context.window, session.compactAt, cfg.levels.context),
+    ctx: enginePercent || Math.round((tokens / window) * 100),
+    ctxLevel: contextLevel(tokens, window, session.compactAt, cfg.levels.context),
     last: (await promptCostOf($))?.usd ?? last.usd,
     ...(warmMinutes === 0 && tokens >= GUARD_MIN_TOKENS ? { coldUsd: rewritePrice(model, tokens, ttl).write } : {}),
     ...(five ? { fiveHour: Math.round(five.percentUsed) } : {}),

@@ -6,6 +6,7 @@ Maintenance release: the band's context figure matches your context setting.
 
 ### 🐛 Bug fixes
 
+- **The band's context percent counted against the model's full window** (1M on Opus) instead of the smaller context size you set, so it showed 40% while the Context pane showed 80%. It now uses the same window as the Context pane.
 - **Turning on auto keep warm in one session didn't reach sessions already open.** They now pick up settings saved elsewhere within a minute.
 
 ## 1.11.1 — 2026-11-27
