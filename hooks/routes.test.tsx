@@ -2560,7 +2560,8 @@ const WARM_BREAKDOWN = {
 
 /** A 200k session on the 60-minute cache, one main request at T0; forks answer from `replies` in turn, then read the whole cache. */
 async function warmSession($: Engine, on: On, replies: ForkReply[] = [], config: Record<string, unknown> = {}, onFork?: () => Promise<void>, tokens = 200_000) {
-  mock.store(on, { config: { ...MINE, coldGuard: 'refuse', cacheTtlMinutes: 60, ...config } })
+  const store: Record<string, unknown> = { config: { ...MINE, coldGuard: 'refuse', cacheTtlMinutes: 60, ...config } }
+  sharedStore(on, store)
   const clock = mock.clock(on, { now: T0 })
   guardSession(on, { context: tokens, usage: usageOf(tokens), breakdown: { ...WARM_BREAKDOWN, totalTokens: tokens } })
   const toasts: string[] = []
@@ -2583,7 +2584,7 @@ async function warmSession($: Engine, on: On, replies: ForkReply[] = [], config:
   await submit($, 'a')
   await step($, 'a')
   const isRunning = async () => (await route($, 'warm stop')).text !== "Keep warm isn't running."
-  return { clock, forks, logs, isRunning, toasts }
+  return { clock, forks, logs, isRunning, toasts, store }
 }
 
 test('/route warm keeps the cache warm with a fork before each expiry until the ceiling', async ($, on) => {
@@ -2907,6 +2908,14 @@ test('auto keep warm starts by itself in the last 6 minutes and logs it', async 
   await clock.advance(60_000)
   expect(forks).toEqual(['Reply with OK.'])
   expect(logs).toContain('model-router: keep-warm started on its own; it stops 2 h after your last message.')
+})
+
+test('auto keep warm turned on in another session reaches a session already running', async ($, on) => {
+  const { clock, forks, store } = await warmSession($, on, [], { autoWarm: false, warmHours: 2 })
+  await clock.advance(30 * 60_000)
+  store.config = { ...MINE, coldGuard: 'refuse', cacheTtlMinutes: 60, autoWarm: true, warmHours: 2 }
+  await clock.advance(24 * 60_000)
+  expect(forks).toEqual(['Reply with OK.'])
 })
 
 test('an auto run stops at the limit counted from the last request and does not start again', async ($, on) => {

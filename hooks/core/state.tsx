@@ -59,6 +59,14 @@ export async function writeConfig($: $, fn: (c: RouterConfig) => RouterConfig): 
   return next
 }
 
+/** Picks up what another session saved since this one loaded; a failed or empty read keeps this session's copy. */
+export async function refreshConfig($: $): Promise<void> {
+  const stored = await load($, STORE.config)
+  if (stored === UNREADABLE || stored === undefined) return
+  const fresh = sanitizeConfig(stored)
+  await update($, config, c => (JSON.stringify(c) === JSON.stringify(fresh) ? c : fresh))
+}
+
 export async function initConfig($: $, cfg: RouterConfig): Promise<void> {
   await update($, config, () => cfg)
 }

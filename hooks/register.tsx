@@ -11,7 +11,7 @@ import type { StepOutcome } from './core/measure'
 import { hasHandoffCommand, isCorrection } from './core/signals'
 import { raisePane } from './core/panes'
 import { session } from './core/session'
-import { STORE, UNREADABLE, carriedOf, carry, configOf, healthOf, initBand, initConfig, initHistory, isBandShownOf, lastUsageOf, load, nowOf, save, setBand, setHistory, spendOf, updatePromptCost, warmRunOf, writeConfig } from './core/state'
+import { STORE, UNREADABLE, carriedOf, carry, configOf, healthOf, initBand, initConfig, initHistory, refreshConfig, isBandShownOf, lastUsageOf, load, nowOf, save, setBand, setHistory, spendOf, updatePromptCost, warmRunOf, writeConfig } from './core/state'
 import { pushLesson, takeUrgent } from './learn/drafts'
 import { closeOldLearnPane, guardWhy, learnBandCard, learnOnSessionStart, learnSwitchedOff, learnVerb, flushLessons, clearCard, teach } from './learn/feature'
 import { lessonFromCompact } from './learn/lessons'
@@ -57,6 +57,7 @@ async function noteVersion($: $, hadSettings: boolean) {
 
 /** Measures the session, then lets the features act on what it found. */
 async function refresh($: $) {
+  await refreshConfig($).catch(() => undefined)
   const tick = await refreshStatus($)
   if (tick === undefined) return
   void handoffsOnTick($, tick).catch(() => undefined)

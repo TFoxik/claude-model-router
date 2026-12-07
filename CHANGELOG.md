@@ -1,5 +1,13 @@
 # Release notes
 
+## 1.11.2 — 2026-12-07
+
+Maintenance release: the band's context figure matches your context setting.
+
+### 🐛 Bug fixes
+
+- **Turning on auto keep warm in one session didn't reach sessions already open.** They now pick up settings saved elsewhere within a minute.
+
 ## 1.11.1 — 2026-11-27
 
 Maintenance release: a fix for a hook that could hang.
