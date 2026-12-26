@@ -1,5 +1,11 @@
 # Release notes
 
+## Unreleased
+
+### ✨ What's new
+
+- **Auto-handoff before auto-compact, too.** With auto-handoff on, once the context is 85% of the way to auto-compact with work open, the next tool result of the main conversation reminds Claude to write a handoff to `~/.claude/handoffs/<repo>/` when the step in progress is done, and to carry on. If that file exists when the compaction runs, the summary is told to name it and to read it before the next step. This works mid-turn, so long unattended runs that compact without ever going idle get a handoff too. One reminder per stretch between compactions; subagents get none.
+
 ## 1.11.2 — 2026-12-07
 
 Maintenance release: the band's context figure matches your context setting.

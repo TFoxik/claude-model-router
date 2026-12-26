@@ -179,7 +179,7 @@ function settingsSection(els: InputEls, { cfg, isBand, warmLeft }: PaneData, a: 
       <Box flexDirection="column" gap={1}>
         {group('Handoffs')}
         {toggle('handoffs', 'Handoffs', cfg.isHandoffs, a.setHandoffs, 'counts open handoffs in the band and lets auto-handoff run', { extra: <Button key="handoffs-open" label="Open" onPress={a.openHandoffs} /> })}
-        {toggle('handoff', 'Auto-handoff', cfg.autoHandoff, a.setAutoHandoff, 'saves a handoff while the cache is warm, before it goes cold with work open', { isChild: true, needs: unless(cfg.isHandoffs, 'handoffs') })}
+        {toggle('handoff', 'Auto-handoff', cfg.autoHandoff, a.setAutoHandoff, 'saves a handoff before the cache goes cold or auto-compact runs, with work open', { isChild: true, needs: unless(cfg.isHandoffs, 'handoffs') })}
       </Box>
       <Box flexDirection="column" gap={1}>
         {group('Cost and context')}

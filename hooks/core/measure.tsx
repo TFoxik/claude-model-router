@@ -9,7 +9,7 @@ import { FORK, KEEP_WARM, resolve } from '../routing/routes'
 import { fmtAge, kTokens, money, printable } from './format'
 import { itemsOfToolUse, noteUse } from './items'
 import { EMPTY_PROMPT, EMPTY_SPEND, HISTORY_LIMIT, addLateStep, addSpend, addStep, modelsOf, subagentCount } from './ledger'
-import { GUARD_MIN_TOKENS, coldForMs, contextLevel, costOf, labelOf, rewriteCause, rewriteOf, rewritePrice, warmMinutesLeft } from './pricing'
+import { GUARD_MIN_TOKENS, coldForMs, contextFill, contextLevel, costOf, labelOf, rewriteCause, rewriteOf, rewritePrice, warmMinutesLeft } from './pricing'
 import type { Usage } from './pricing'
 import { session } from './session'
 import { EXPLORE_MIN, NO_STEPS, boundaryOf, editsAfter, exploredTokens, isExplorationHeavy, openSteps, planEventOf, stepsAfter } from './signals'
@@ -23,7 +23,7 @@ type $ = EngineInterface
 export const USER_ORIGINS: ReadonlySet<string> = new Set(['composer', 'bridge', 'sdk'])
 
 /** What a status refresh measured, for the features that act on it once the band is up to date. */
-export type HealthTick = { cfg: RouterConfig; warmMinutes: number; tokens: number; model: string; warmRun: WarmRun | null }
+export type HealthTick = { cfg: RouterConfig; warmMinutes: number; tokens: number; model: string; warmRun: WarmRun | null; fill: number }
 
 export async function setConfig($: $, fn: (c: RouterConfig) => RouterConfig): Promise<RouterConfig> {
   const next = await writeConfig($, fn)
@@ -135,7 +135,7 @@ export async function refreshStatus($: $): Promise<HealthTick | undefined> {
   }
   const [prev, warmRun] = await Promise.all([healthOf($), warmRunOf($)])
   await setHealth($, next)
-  const tick: HealthTick = { cfg, warmMinutes, tokens, model, warmRun }
+  const tick: HealthTick = { cfg, warmMinutes, tokens, model, warmRun, fill: contextFill(tokens, window, session.compactAt) }
   if (!cfg.isLearning) return tick
   for (const draft of [lessonFromContext(prev?.ctxLevel, next.ctxLevel, tokens, model, ttl, session.compactAt !== undefined, cfg.levels.context), ...(cfg.showNext && cfg.isContext ? [lessonFromAdvice(prev?.advice, advice)] : [])]) {
     pushLesson(draft)

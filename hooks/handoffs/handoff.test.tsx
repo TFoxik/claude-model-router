@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
-import { HANDOFF_PROMPT, handoffPath, handoffPrompt, handoffWindow, isAgentBusy, pendingAfter, shouldAutoHandoff, tildePath } from './handoff'
-import type { HandoffFacts } from './handoff'
+import { HANDOFF_PROMPT, NEAR_COMPACT_NUDGE, compactInstructions, handoffPath, handoffPrompt, handoffWindow, isAgentBusy, nearCompactNudge, pendingAfter, shouldAutoHandoff, shouldNudgeNearCompact, tildePath } from './handoff'
+import type { HandoffFacts, NearCompactFacts } from './handoff'
 
 const due: HandoffFacts = { isOn: true, isArmed: true, isIdle: true, isPromptEmpty: true, canSave: true, warmMinutes: 2, ttlMinutes: 60, tokens: 140_000, openSteps: 3, hasPlan: false, editsSinceCommit: 0 }
 
@@ -90,4 +90,45 @@ test('with edits left uncommitted, the handoff prompt asks to say so and keeps t
   const uncommitted = handoffPrompt(3)
   expect(uncommitted.startsWith(HANDOFF_PROMPT)).toBe(true)
   expect(uncommitted).toContain('not committed')
+})
+
+const near: NearCompactFacts = { isOn: true, isArmed: true, isMain: true, canSave: true, fill: 0.86, tokens: 430_000, openSteps: 3, hasPlan: false, editsSinceCommit: 0 }
+
+test('near auto-compact with work open, the main conversation is asked for a handoff on disk', () => {
+  expect(shouldNudgeNearCompact(near)).toBe(true)
+  expect(shouldNudgeNearCompact({ ...near, fill: 0.85 })).toBe(true)
+  expect(shouldNudgeNearCompact({ ...near, openSteps: 0, hasPlan: true })).toBe(true)
+  expect(shouldNudgeNearCompact({ ...near, openSteps: 0, editsSinceCommit: 3 })).toBe(true)
+})
+
+test('each near-compact condition alone holds the nudge back', () => {
+  for (const over of [
+    { isOn: false },
+    { isArmed: false },
+    { isMain: false },
+    { canSave: false },
+    { fill: 0.84 },
+    { tokens: 49_000 },
+    { openSteps: 1 },
+  ] satisfies Partial<NearCompactFacts>[]) {
+    expect(shouldNudgeNearCompact({ ...near, ...over })).toBe(false)
+  }
+})
+
+test('the near-compact nudge names the file to write, asks for open steps and says to carry on', () => {
+  const text = nearCompactNudge('/home/me/.claude/handoffs/r/x.md', 0)
+  expect(text.startsWith(NEAR_COMPACT_NUDGE)).toBe(true)
+  expect(text).toContain('/home/me/.claude/handoffs/r/x.md')
+  expect(text).toContain('## Open steps')
+  expect(text).toContain('carry on')
+  expect(text).not.toContain('not committed')
+  expect(nearCompactNudge('/p.md', 3)).toContain('not committed')
+})
+
+test('compaction instructions point the summary at the saved handoff and keep what was asked already', () => {
+  expect(compactInstructions('/p.md')).toContain('/p.md')
+  const kept = compactInstructions('/p.md', 'keep the plan')
+  expect(kept.startsWith('keep the plan')).toBe(true)
+  expect(kept).toContain('/p.md')
+  expect(compactInstructions('/p.md', '  ')).toBe(compactInstructions('/p.md'))
 })

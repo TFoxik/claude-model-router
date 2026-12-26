@@ -3,7 +3,7 @@ import { expect, mock, test as engineTest } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 import type { CostTab, Lesson, LevelBand, LevelKind } from '../types'
 import { levelOptions } from './routing/routes-pane'
-import { HANDOFF_PROMPT } from './handoffs/handoff'
+import { HANDOFF_PROMPT, NEAR_COMPACT_NUDGE } from './handoffs/handoff'
 import { paneOf } from './ui/kit'
 
 import {
@@ -1729,12 +1729,12 @@ test('the Context pane advises compacting from its own breakdown, before any req
 })
 
 /** An auto-handoff session: 200k tokens on a 60m cache, two steps open, the writes and plugin prompts collected. */
-async function handoffSession($: Engine, on: On, data: Record<string, unknown> = {}, config: Record<string, unknown> = {}) {
+async function handoffSession($: Engine, on: On, data: Record<string, unknown> = {}, config: Record<string, unknown> = {}, context = { tokens: 200_000, window: 1_000_000 }) {
   data.config = { ...MINE, coldGuard: 'off', autoHandoff: true, cacheTtlMinutes: 60, ...config }
   sharedStore(on, data)
   const clock = mock.clock(on, { now: T0 })
   const usage = usageOf(200_000)
-  on('session.usage', () => ({ value: { startedAt: 0, context: { tokens: 200_000, window: 1_000_000, percent: 20 }, rateLimits: [] } }))
+  on('session.usage', () => ({ value: { startedAt: 0, context: { ...context, percent: Math.round((context.tokens / context.window) * 100) }, rateLimits: [] } }))
   on('command.register', (_$, e) => ({ value: { command: e.name } }))
   on('session.start', (_$, e) => ({ cwd: e.cwd }))
   on('turn.start', (_$, e) => ({ turnId: e.turnId }))
@@ -1767,6 +1767,81 @@ async function handoffSession($: Engine, on: On, data: Record<string, unknown> =
     $.turn.complete({ turnId, answer: text, durationMs: 1, isAborted: false, reason: 'answer' } as unknown as Args<'turn.complete'>)
   return { clock, written, asked, answer }
 }
+
+const NEAR = { tokens: 900_000, window: 1_000_000 }
+const reminders = (ran: unknown) => ((ran as { context?: readonly string[] }).context ?? []).filter(one => one.startsWith(NEAR_COMPACT_NUDGE))
+const bash = ($: Engine, id: string, agentId?: string) => $.tool.call({ tool: 'Bash', command: 'ls', tool_use_id: id, ...(agentId === undefined ? {} : { agentId }) } as never)
+
+test('near auto-compact, one main tool result carries a reminder to write a handoff file', async ($, on) => {
+  await handoffSession($, on, {}, {}, NEAR)
+  await $.turn.start({ text: 'b', turnId: 'b' })
+  const first = reminders(await bash($, 'n1'))
+  expect(first).toEqual([expect.stringContaining('/home/me/.claude/handoffs/unknown/')])
+  expect(reminders(await bash($, 'n2'))).toEqual([])
+})
+
+test('a subagent\'s tool result gets no near-compact reminder', async ($, on) => {
+  await handoffSession($, on, {}, {}, NEAR)
+  await $.turn.start({ text: 'b', turnId: 'b' })
+  expect(reminders(await bash($, 'n1', 'agent-1'))).toEqual([])
+  expect(reminders(await bash($, 'n2'))).toHaveLength(1)
+})
+
+test('no near-compact reminder with auto-handoff off', async ($, on) => {
+  await handoffSession($, on, {}, { autoHandoff: false }, NEAR)
+  await $.turn.start({ text: 'b', turnId: 'b' })
+  expect(reminders(await bash($, 'n1'))).toEqual([])
+})
+
+test('no near-compact reminder far from auto-compact', async ($, on) => {
+  await handoffSession($, on)
+  await $.turn.start({ text: 'b', turnId: 'b' })
+  expect(reminders(await bash($, 'n1'))).toEqual([])
+})
+
+test('once the reminded handoff is on disk, the compaction summary is told to point at it', async ($, on) => {
+  const told: (string | undefined)[] = []
+  on('session.compact', (_$, e) => {
+    told.push(e.instructions)
+    return { messages: e.messages, tokensBefore: 900_000, tokensAfter: 40_000 }
+  })
+  const saved = new Set<string>()
+  on('fs.exists', (_$, e) => ({ value: saved.has(e.path) }) as never)
+  await handoffSession($, on, {}, {}, NEAR)
+  await $.turn.start({ text: 'b', turnId: 'b' })
+  const path = /(\/home\/me\/\.claude\/handoffs\/unknown\/\S+\.md)/.exec(reminders(await bash($, 'n1'))[0] ?? '')?.[1] ?? ''
+  expect(path).not.toBe('')
+  saved.add(path)
+  await $.session.compact({ trigger: 'auto', instructions: 'keep the plan', messages: [{ role: 'user', text: 'x', toolUses: [] }] } as unknown as Args<'session.compact'>)
+  expect(told).toHaveLength(1)
+  expect(told[0]).toContain('keep the plan')
+  expect(told[0]).toContain(path)
+})
+
+test('after a compaction the next stretch near auto-compact gets its own reminder', async ($, on) => {
+  on('session.compact', (_$, e) => ({ messages: e.messages, tokensBefore: 900_000, tokensAfter: 40_000 }))
+  await handoffSession($, on, {}, {}, NEAR)
+  await $.turn.start({ text: 'b', turnId: 'b' })
+  expect(reminders(await bash($, 'n1'))).toHaveLength(1)
+  await $.session.compact({ trigger: 'auto', messages: [{ role: 'user', text: 'x', toolUses: [] }] } as unknown as Args<'session.compact'>)
+  expect(reminders(await bash($, 'n2'))).toEqual([])
+  await step($, 'b')
+  expect(reminders(await bash($, 'n3'))).toHaveLength(1)
+})
+
+test('a compaction with no handoff written is told nothing extra', async ($, on) => {
+  const told: (string | undefined)[] = []
+  on('session.compact', (_$, e) => {
+    told.push(e.instructions)
+    return { messages: e.messages, tokensBefore: 900_000, tokensAfter: 40_000 }
+  })
+  on('fs.exists', () => ({ value: false }) as never)
+  await handoffSession($, on, {}, {}, NEAR)
+  await $.turn.start({ text: 'b', turnId: 'b' })
+  await bash($, 'n1')
+  await $.session.compact({ trigger: 'auto', messages: [{ role: 'user', text: 'x', toolUses: [] }] } as unknown as Args<'session.compact'>)
+  expect(told).toEqual([undefined])
+})
 
 test('auto-handoff asks once in the cache\'s last minutes and saves the reply of its own turn', async ($, on) => {
   const { clock, written, asked, answer } = await handoffSession($, on)
@@ -2533,7 +2608,7 @@ test('with context or handoffs off their sub-settings stay greyed with no contro
   expect(await pane.find({ key: 'handoff-toggle' })).toBeUndefined()
   expect(await pane.findAll({ type: 'Text', text: 'needs Context' })).toHaveLength(5)
   expect(await pane.findAll({ type: 'Text', text: 'needs Handoffs' })).toHaveLength(1)
-  expect(await pane.find({ type: 'Text', text: /saves a handoff while the cache is warm/ })).toBeDefined()
+  expect(await pane.find({ type: 'Text', text: /saves a handoff before the cache goes cold or auto-compact runs/ })).toBeDefined()
   expect(await pane.find({ key: 'ttl' })).toBeDefined()
   await pane.press({ key: 'context-toggle' })
   await pane.press({ key: 'handoffs-toggle' })

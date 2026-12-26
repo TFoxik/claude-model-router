@@ -17,7 +17,7 @@ import { closeOldLearnPane, guardWhy, learnBandCard, learnOnSessionStart, learnS
 import { lessonFromCompact } from './learn/lessons'
 import { ENGINE, asEffort, routeForSpawn } from './routing/routes'
 import { registerRouting, renderRoutesPane, routingBandHead, routingDecide, routingNoteApplied, routingOnSpawn, routingOnTurnStart, routingVerb } from './routing/feature'
-import { handoffsAfterPrompt, handoffsBand, handoffsOnFreshContext, handoffsOnOpen, handoffsOnSessionStart, handoffsOnTick, handoffsOnTurnComplete, handoffsOnTurnStart, handoffsOnUserPrompt, handoffsOnWrite, handoffsVerb, registerHandoffs, setAutoHandoff } from './handoffs/feature'
+import { handoffsAfterCompact, handoffsAfterPrompt, handoffsBand, handoffsCompactInstructions, handoffsNearCompact, handoffsOnFreshContext, handoffsOnOpen, handoffsOnSessionStart, handoffsOnTick, handoffsOnTurnComplete, handoffsOnTurnStart, handoffsOnUserPrompt, handoffsOnWrite, handoffsVerb, registerHandoffs, setAutoHandoff } from './handoffs/feature'
 import { bandView, warmLineView } from './ui/band'
 import { closeContextPane, contextBand, contextOnUserInput, contextOnPersonSend, contextNoteCommand, contextOnSessionStart, contextOnTick, contextOnTurnStart, contextVerb, holdColdCommand, holdColdPrompt, registerContext, setShowNext, setAutoWarmWithToast, startWarmWithToast, stopWarm, warmBand } from './context/feature'
 import { COST_TABS, COST_TAB_LABEL, PANES, isTarget, paneOf } from './ui/kit'
@@ -256,14 +256,18 @@ export const register: Register = on => {
     if (ran.deny === undefined && !ran.isError) {
       const noted = await noteToolCall($, e, ran.result).catch(() => undefined)
       if (noted?.handoffWritten !== undefined) await handoffsOnWrite($, noted.handoffWritten).catch(() => undefined)
+      const reminder = await handoffsNearCompact($, e.agentId).catch(() => undefined)
+      if (reminder !== undefined) return { ...ran, context: [...(ran.context ?? []), reminder] }
     }
     return ran
   }).catch(($, e, next) => next(e))
 
   on('session.compact', async ($, e, next) => {
     const before = (await configOf($)).isLearning ? await lastUsageOf($) : undefined
-    const done = await next(e)
+    const instructions = e.agentId === undefined ? await handoffsCompactInstructions($, e.instructions).catch(() => undefined) : undefined
+    const done = await next(instructions === undefined ? e : { ...e, instructions })
     if (e.agentId === undefined && done.skip === undefined && e.trigger !== 'precompute') {
+      handoffsAfterCompact()
       session.isAfterCompact = true
       session.boundary = undefined
       resetSignals(false)

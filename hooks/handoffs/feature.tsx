@@ -12,7 +12,7 @@ import { pushLesson } from '../learn/drafts'
 import { lessonFromAutoHandoff } from '../learn/lessons'
 import type { BandPart } from '../ui/band'
 import { PANES } from '../ui/kit'
-import { HANDOFF_DIR, HANDOFF_LABEL, HANDOFF_PROMPT, handoffPath, handoffPrompt, isAgentBusy, pendingAfter, segment, shouldAutoHandoff, tildePath } from './handoff'
+import { HANDOFF_DIR, HANDOFF_LABEL, HANDOFF_PROMPT, compactInstructions, handoffPath, handoffPrompt, isAgentBusy, nearCompactNudge, pendingAfter, segment, shouldAutoHandoff, shouldNudgeNearCompact, tildePath } from './handoff'
 import type { PendingHandoff } from './handoff'
 import { handoffsPaneView } from './handoffs-pane'
 import { bandCount, closeMarked, detailsOf, handoffDir, handoffRows, handoffsRoot, mergeListing, recordWritten, reopen, resumeIn, sanitizeHandoffs, setStatus, withDetails } from './records'
@@ -32,11 +32,16 @@ const mem = {
   // The auto-handoff asked for and not yet answered: its turn once it starts, and the context it would have rewritten cold.
   handoff: undefined as PendingHandoff,
   handoffsChain: Promise.resolve() as Promise<unknown>,
+  // The main context as of the last tick, for the near-compact reminder a tool result carries between ticks.
+  fill: 0,
+  tokens: 0,
+  // The file the near-compact reminder named, until a compaction or a fresh context: it reminds once per stretch.
+  nearCompactPath: undefined as string | undefined,
 }
 
 
 const handoffOnText = (repo: string) =>
-  `Auto-handoff on: when the cache is about to go cold with steps open or a plan not yet started, model-router asks Claude for a handoff while the cache is still warm and saves it under ~/${HANDOFF_DIR}/${segment(repo)}/. It runs once per prompt and never clears the session itself.`
+  `Auto-handoff on: when the cache is about to go cold with steps open or a plan not yet started, model-router asks Claude for a handoff while the cache is still warm and saves it under ~/${HANDOFF_DIR}/${segment(repo)}/. Near auto-compact it reminds Claude, mid-turn, to write one there, and the compaction summary points at it. It runs once per prompt and never clears the session itself.`
 
 /** One at a time: two overlapping edits would both start from the same stored value, and the later save would drop the earlier. */
 function setHandoffs($: $, fn: (all: Handoffs) => Handoffs): Promise<Handoffs> {
@@ -138,8 +143,12 @@ export async function handoffsOnWrite($: $, w: { path: string; repo: string; tex
   await recordHandoff($, w.path, w.repo, w.text)
 }
 
+const openWork = () => ({ openSteps: openSteps(session.steps), hasPlan: session.planPath !== undefined, editsSinceCommit: session.editsSinceCommit })
+
 /** In the cache's last minutes with work open, asks Claude for a handoff while reading the context is still cheap. */
 export async function handoffsOnTick($: $, tick: HealthTick): Promise<void> {
+  mem.fill = tick.fill
+  mem.tokens = tick.tokens
   // A keep-warm run holds the cache, so there is no cold cache to hand off ahead of.
   if (tick.warmRun !== null) return
   const { cfg } = tick
@@ -152,9 +161,7 @@ export async function handoffsOnTick($: $, tick: HealthTick): Promise<void> {
     warmMinutes: tick.warmMinutes,
     ttlMinutes: cfg.cacheTtlMinutes,
     tokens: tick.tokens,
-    openSteps: openSteps(session.steps),
-    hasPlan: session.planPath !== undefined,
-    editsSinceCommit: session.editsSinceCommit,
+    ...openWork(),
   }
   if (!shouldAutoHandoff(facts)) return
   // Claimed before the awaits, so a refresh running alongside cannot submit a second one.
@@ -211,8 +218,41 @@ export async function handoffsOnTurnComplete($: $, e: Args<'turn.complete'>): Pr
   return true
 }
 
+/** The reminder a main tool result carries once auto-compact is close with work open: write a handoff file before the summary drops the detail. */
+export async function handoffsNearCompact($: $, agentId: string | undefined): Promise<string | undefined> {
+  const cfg = await configOf($)
+  const home = session.home
+  const facts = {
+    isOn: cfg.isHandoffs && cfg.autoHandoff,
+    isArmed: mem.nearCompactPath === undefined,
+    isMain: agentId === undefined,
+    canSave: home !== undefined,
+    fill: mem.fill,
+    tokens: mem.tokens,
+    ...openWork(),
+  }
+  if (home === undefined || !shouldNudgeNearCompact(facts)) return undefined
+  const [now, sessionId] = await Promise.all([nowOf($), $.session.id().catch(() => session.kept.sessionId)])
+  const path = handoffPath(home, session.repo, now, sessionId ?? 'session')
+  mem.nearCompactPath = path
+  return nearCompactNudge(path, facts.editsSinceCommit)
+}
+
+/** The summary's extra instruction while the reminded handoff is on disk; a `precompute` gets it too, since its summary is the one kept. */
+export async function handoffsCompactInstructions($: $, given: string | undefined): Promise<string | undefined> {
+  const path = mem.nearCompactPath
+  if (path === undefined || !(await $.fs.exists(path).catch(() => false))) return undefined
+  return compactInstructions(path, given)
+}
+
+/** After a compaction the context is small again, so the next stretch near auto-compact gets its own reminder. */
+export function handoffsAfterCompact(): void {
+  mem.nearCompactPath = undefined
+}
+
 export function handoffsOnFreshContext(): void {
   session.handoffPath = undefined
+  mem.nearCompactPath = undefined
   mem.handoff = pendingAfter(mem.handoff, { kind: 'fresh-context' })
 }
 
